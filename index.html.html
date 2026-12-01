@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>黑碎操控者：Shard Master</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#070a12;color:#fff;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;touch-action:none}#game{position:fixed;inset:0}canvas{display:block}
+#hud{position:fixed;inset:0;pointer-events:none}.panel{background:#080e1cce;border:1px solid #8fa9df45;border-radius:13px;padding:9px 12px;backdrop-filter:blur(8px)}
+#top{position:absolute;top:10px;left:10px;right:10px;display:flex;justify-content:space-between;gap:8px;align-items:flex-start}.bar{height:8px;background:#293247;border-radius:9px;overflow:hidden;width:clamp(110px,24vw,190px);margin-top:4px}#hpbar{height:100%;background:linear-gradient(90deg,#17bd89,#8cf4c5);width:100%}#targetbar{height:100%;background:#c15cff;width:100%}.small{font-size:11px;color:#b8c5dd}#status{position:absolute;top:94px;left:50%;transform:translateX(-50%);font-size:12px;text-align:center;color:#dce6ff;text-shadow:0 2px 5px #000;white-space:nowrap}
+#controls{position:absolute;bottom:13px;left:0;right:0;padding:0 12px;display:flex;align-items:end;justify-content:space-between}.pad{width:112px;height:112px;border:1px solid #d4e0ff66;border-radius:50%;background:#b5c9ff1c;position:relative;pointer-events:auto;touch-action:none}#knob{position:absolute;width:46px;height:46px;left:32px;top:32px;border-radius:50%;background:#b8ceff77;border:2px solid #e8efffbb}
+#buttons{display:flex;gap:7px;pointer-events:auto;align-items:end}.skill{width:67px;height:67px;border-radius:50%;border:1px solid #b8c9f8a8;background:radial-gradient(circle at 30% 25%,#40517b,#10182b 75%);color:#fff;font-weight:800;font-size:12px;box-shadow:0 4px 15px #0009;touch-action:manipulation}.skill small{display:block;font-size:9px;color:#c9d7f7;font-weight:400;margin-top:3px}.skill.active{background:radial-gradient(circle,#a35cff,#241342);box-shadow:0 0 18px #a35cff}
+#tip{position:absolute;left:50%;bottom:132px;transform:translateX(-50%);font-size:11px;color:#c8d4ec;text-shadow:0 2px 4px #000;white-space:nowrap}
+#message{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:#02040a99;pointer-events:auto;text-align:center;font-size:30px;font-weight:900}#message button{display:block;margin:15px auto;padding:10px 22px;border:0;border-radius:10px;background:#7752d5;color:white;font-size:16px}
+@media(max-width:520px){#controls{padding:0 8px}.pad{width:96px;height:96px}#knob{left:25px;top:25px}.skill{width:58px;height:58px;font-size:11px}#buttons{gap:5px}.panel{padding:8px}.small{font-size:10px}#tip{bottom:112px}}
+</style></head>
+<body><div id="game"></div><div id="hud">
+<div id="top">
+ <div class="panel"><b>黑碎操控者</b> <span class="small">LV. 3</span><div class="small">生命 <b id="hptext">100 / 100</b></div><div class="bar"><div id="hpbar"></div></div><div class="small" id="shardcount">黑碎片：240</div></div>
+ <div class="panel" style="text-align:right"><b id="targetname">附近敵人</b><div class="small" id="targettext">選擇目標</div><div class="bar"><div id="targetbar"></div></div><div class="small" id="kills">擊敗：0</div></div>
+</div>
+<div id="status">左側移動｜技能 1 點地面選瞬移位置｜技能 2 點敵人鎖定</div>
+<div id="tip">點擊「瞬移」後，再點地面指定落點</div>
+<div id="controls"><div class="pad" id="pad"><div id="knob"></div></div><div id="buttons">
+<button class="skill" id="s1">技能 1<small>指定瞬移</small></button>
+<button class="skill" id="s2">技能 2<small>鎖定吸血</small></button>
+<button class="skill" id="ult">大招<small>黑碎風暴</small></button>
+</div></div>
+<div id="message"><div><div id="result">勝利</div><button onclick="location.reload()">重新開始</button></div></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r152/three.min.js"></script>
+<script>
+(()=>{
+const root=document.getElementById('game'),scene=new THREE.Scene();scene.background=new THREE.Color(0x080d19);scene.fog=new THREE.Fog(0x080d19,24,58);
+const camera=new THREE.PerspectiveCamera(54,innerWidth/innerHeight,.1,120);camera.position.set(0,10,13);
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=true;root.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xaac5ff,0x1a2030,1.8));let sun=new THREE.DirectionalLight(0xe4edff,2.1);sun.position.set(-8,15,9);sun.castShadow=true;scene.add(sun);
+const mat=(c,e=0)=>new THREE.MeshStandardMaterial({color:c,emissive:e,roughness:.55,metalness:.22});
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(100,100),mat(0x151c2a));floor.rotation.x=-Math.PI/2;floor.position.y=-.12;floor.receiveShadow=true;scene.add(floor);
+const grid=new THREE.GridHelper(100,100,0x34435e,0x222d40);grid.position.y=-.1;scene.add(grid);
+// arena boundaries and scenery
+const obstacles=[];function obstacle(x,z,w,d,h,color=0x293650){let m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(color,0x080d18));m.position.set(x,h/2-.08,z);m.castShadow=true;m.receiveShadow=true;scene.add(m);obstacles.push({x,z,w,d,h,mesh:m})}
+for(let i=0;i<16;i++){let a=i/16*Math.PI*2;obstacle(Math.cos(a)*15,Math.sin(a)*15,2.2,2.2,1.4,0x27354e)}
+obstacle(-6,-4,3,2,2.4);obstacle(6,-7,2,3,1.8);obstacle(-8,5,2.5,2.5,2);obstacle(7,4,3,2,2.5);obstacle(0,-12,4,1.4,2);
+for(let i=0;i<12;i++){let p=new THREE.Mesh(new THREE.CylinderGeometry(.12,.2,2.8,6),mat(0x28334b,0x111a2b));p.position.set((Math.random()-.5)*28,1.3,(Math.random()-.5)*28);scene.add(p)}
+const player=new THREE.Group();scene.add(player);player.position.set(0,0,4);
+let torso=new THREE.Mesh(new THREE.CapsuleGeometry(.4,.82,5,10),mat(0x202c45,0x10182d));torso.position.y=1;torso.castShadow=true;player.add(torso);
+let face=new THREE.Mesh(new THREE.SphereGeometry(.28,14,12),mat(0xb9c8dc));face.position.y=1.68;player.add(face);
+let mask=new THREE.Mesh(new THREE.BoxGeometry(.32,.08,.06),new THREE.MeshBasicMaterial({color:0x8ceaff}));mask.position.set(0,1.68,-.25);player.add(mask);
+const shardGeo=new THREE.OctahedronGeometry(.115,0),shardMat=new THREE.MeshStandardMaterial({color:0x080b14,metalness:.7,roughness:.22,emissive:0x28385f});
+const shards=[];for(let i=0;i<240;i++){let m=new THREE.Mesh(shardGeo,shardMat);m.scale.set(.7,1.7,.65);m.castShadow=false;scene.add(m);shards.push({mesh:m,phase:i/240*Math.PI*2,r:1.1+(i%5)*.065,y:.6+(i%9)*.16,speed:.8+(i%7)*.06})}
+const enemies=[];let kills=0,playerHP=100,alive=true,moveX=0,moveY=0,mode='',locked=null,attackClock=0,storm=0,stormCooldown=0,teleportCooldown=0,clock=new THREE.Clock();
+const types=[
+ {name:'裂隙獵犬',color:0xa23bc4,hp:65,speed:1.25,damage:5,kind:0,scale:.72},
+ {name:'暗影守衛',color:0x8d4be0,hp:110,speed:.62,damage:8,kind:1,scale:1.05},
+ {name:'漂浮核心',color:0x3f9bd2,hp:80,speed:.85,damage:6,kind:2,scale:.8}
+];
+function spawnEnemy(type,x,z){let t=types[type],g=new THREE.Group();scene.add(g);let geo=type===0?new THREE.DodecahedronGeometry(.65,1):type===1?new THREE.BoxGeometry(1.15,1.55,.9):new THREE.IcosahedronGeometry(.7,1);let body=new THREE.Mesh(geo,mat(t.color,0x260b42));body.position.y=.9*t.scale;body.castShadow=true;g.add(body);let core=new THREE.Mesh(new THREE.SphereGeometry(.22,12,10),new THREE.MeshBasicMaterial({color:0xf0baff}));core.position.y=.95*t.scale;g.add(core);if(type===2){g.position.y=.7;let ring=new THREE.Mesh(new THREE.TorusGeometry(.9,.035,6,28),new THREE.MeshBasicMaterial({color:0x67dfff}));ring.rotation.x=Math.PI/2;g.add(ring)}g.position.set(x,0,z);enemies.push({group:g,body,hp:t.hp,max:t.hp,type,stats:t,hit:0});}
+spawnEnemy(1,0,-8);spawnEnemy(0,-5,-11);spawnEnemy(2,7,-5);spawnEnemy(0,9,8);spawnEnemy(1,-10,2);
+function updateTargetUI(){let e=locked&&locked.hp>0?locked:enemies.find(q=>q.hp>0);if(e){document.getElementById('targetname').textContent=e.stats.name;document.getElementById('targettext').textContent=`${Math.ceil(e.hp)} / ${e.max}`;document.getElementById('targetbar').style.width=(e.hp/e.max*100)+'%'}else{document.getElementById('targetname').textContent='區域安全';document.getElementById('targettext').textContent='等待新敵人';document.getElementById('targetbar').style.width='0%'}document.getElementById('kills').textContent='擊敗：'+kills}
+function ui(){document.getElementById('hptext').textContent=Math.ceil(playerHP)+' / 100';document.getElementById('hpbar').style.width=playerHP+'%';document.getElementById('shardcount').textContent='黑碎片：'+(storm>0?'風暴展開':'240');updateTargetUI()}
+function damage(e,n){if(!alive||e.hp<=0)return;e.hp-=n;e.hit=.13;if(e.hp<=0){e.hp=0;scene.remove(e.group);kills++;locked=null;if(enemies.filter(q=>q.hp>0).length<4&&kills<15){let a=Math.random()*Math.PI*2;spawnEnemy(Math.floor(Math.random()*3),player.position.x+Math.cos(a)*9,player.position.z+Math.sin(a)*9)}}ui()}
+function end(win){alive=false;document.getElementById('result').textContent=win?'區域清除！':'挑戰結束';document.getElementById('message').style.display='flex'}
+function clampPos(v){v.x=THREE.MathUtils.clamp(v.x,-17,17);v.z=THREE.MathUtils.clamp(v.z,-17,17);for(let o of obstacles){if(Math.abs(v.x-o.x)<o.w/2+.55&&Math.abs(v.z-o.z)<o.d/2+.55){let dx=v.x-o.x,dz=v.z-o.z;if(Math.abs(dx)>Math.abs(dz))v.x=o.x+Math.sign(dx)*(o.w/2+.65);else v.z=o.z+Math.sign(dz)*(o.d/2+.65)}}}
+const ray=new THREE.Raycaster(),pointer=new THREE.Vector2();
+function groundPoint(ev){let r=renderer.domElement.getBoundingClientRect();pointer.x=(ev.clientX-r.left)/r.width*2-1;pointer.y=-((ev.clientY-r.top)/r.height)*2+1;ray.setFromCamera(pointer,camera);let plane=new THREE.Plane(new THREE.Vector3(0,1,0),0),p=new THREE.Vector3();return ray.ray.intersectPlane(plane,p)?p:null}
+function targetAt(ev){let r=renderer.domElement.getBoundingClientRect();pointer.x=(ev.clientX-r.left)/r.width*2-1;pointer.y=-((ev.clientY-r.top)/r.height)*2+1;ray.setFromCamera(pointer,camera);let objs=enemies.filter(e=>e.hp>0).map(e=>e.body);let hits=ray.intersectObjects(objs,false);if(hits.length)return enemies.find(e=>e.body===hits[0].object);return null}
+function teleport(p){if(teleportCooldown>0)return;let dest=p.clone();dest.y=0;let d=dest.clone().sub(player.position);if(d.length()>13)dest=player.position.clone().add(d.normalize().multiplyScalar(13));clampPos(dest);let origin=player.position.clone();for(let i=0;i<54;i++){let m=new THREE.Mesh(shardGeo,shardMat);m.scale.set(.8,1.8,.8);m.position.copy(origin).add(new THREE.Vector3((Math.random()-.5)*2,Math.random()*2,(Math.random()-.5)*2));scene.add(m);let end=dest.clone().add(new THREE.Vector3((Math.random()-.5)*1.4,Math.random()*2,(Math.random()-.5)*1.4));let start=m.position.clone(),t=0;function fly(){if(!m.parent)return;t+=.09;m.position.lerpVectors(start,end,Math.min(t,1));if(t<1)requestAnimationFrame(fly);else scene.remove(m)}fly()}player.position.copy(dest);teleportCooldown=2;document.getElementById('status').textContent='黑碎瞬移完成';}
+renderer.domElement.addEventListener('pointerdown',ev=>{if(!alive)return;if(mode==='teleport'){let p=groundPoint(ev);if(p){teleport(p);mode='';document.getElementById('s1').classList.remove('active');document.getElementById('status').textContent='瞬移完成｜技能 2 點選敵人鎖定'}return}if(mode==='target'){let e=targetAt(ev);if(e){locked=e;mode='';document.getElementById('s2').classList.remove('active');document.getElementById('status').textContent='已鎖定 '+e.stats.name+'，碎片開始追擊'}return}let e=targetAt(ev);if(e){locked=e;ui()}});
+document.getElementById('s1').onclick=()=>{if(!alive)return;mode=mode==='teleport'?'':'teleport';document.getElementById('s1').classList.toggle('active',mode==='teleport');document.getElementById('s2').classList.remove('active');document.getElementById('status').textContent=mode?'請點擊地面選擇瞬移落點':'已取消選點'};
+document.getElementById('s2').onclick=()=>{if(!alive)return;mode=mode==='target'?'':'target';document.getElementById('s2').classList.toggle('active',mode==='target');document.getElementById('s1').classList.remove('active');document.getElementById('status').textContent=mode?'請點擊要鎖定的敵人':'已取消鎖定選擇'};
+document.getElementById('ult').onclick=()=>{if(!alive||stormCooldown>0)return;storm=6;stormCooldown=18;document.getElementById('status').textContent='大招：黑碎風暴！範圍內敵人持續受到攻擊'};
+const pad=document.getElementById('pad'),knob=document.getElementById('knob');let pid=null;function padMove(e){let r=pad.getBoundingClientRect(),dx=e.clientX-(r.left+r.width/2),dy=e.clientY-(r.top+r.height/2),max=34,l=Math.hypot(dx,dy);if(l>max){dx=dx/l*max;dy=dy/l*max}knob.style.transform=`translate(${dx}px,${dy}px)`;moveX=dx/max;moveY=dy/max}pad.addEventListener('pointerdown',e=>{pid=e.pointerId;pad.setPointerCapture(pid);padMove(e)});pad.addEventListener('pointermove',e=>{if(e.pointerId===pid)padMove(e)});function padEnd(){pid=null;knob.style.transform='';moveX=moveY=0}pad.addEventListener('pointerup',padEnd);pad.addEventListener('pointercancel',padEnd);
+const keys={};addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.key==='1')document.getElementById('s1').click();if(e.key==='2')document.getElementById('s2').click();if(e.key==='3')document.getElementById('ult').click()});addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+function animate(){requestAnimationFrame(animate);let dt=Math.min(clock.getDelta(),.04),t=clock.elapsedTime;if(alive){
+ let x=moveX+(keys.d?1:0)-(keys.a?1:0),z=moveY+(keys.s?1:0)-(keys.w?1:0),len=Math.hypot(x,z);if(len>1){x/=len;z/=len}player.position.x+=x*dt*5;player.position.z+=z*dt*5;clampPos(player.position);if(Math.abs(x)+Math.abs(z)>.1)player.rotation.y=Math.atan2(x,-z);
+ shards.forEach((s,i)=>{let a=t*s.speed+s.phase;s.mesh.position.set(player.position.x+Math.cos(a)*s.r,player.position.y+s.y+Math.sin(a*2)*.16,player.position.z+Math.sin(a)*s.r);s.mesh.rotation.set(a,a*1.4,a*.7)});
+ if(locked&&locked.hp<=0)locked=null;
+ if(locked&&locked.hp>0){attackClock+=dt;if(attackClock>.22){attackClock=0;let n=6;for(let i=0;i<n;i++){let m=new THREE.Mesh(shardGeo,shardMat);m.scale.set(.8,1.8,.8);m.position.copy(player.position).add(new THREE.Vector3((Math.random()-.5)*1.6,1.1+(Math.random()-.5), (Math.random()-.5)*1.6));scene.add(m);let start=m.position.clone(),end=locked.group.position.clone().add(new THREE.Vector3((Math.random()-.5)*.5,1,0)),u=0;function seek(){if(!m.parent)return;u+=.12;m.position.lerpVectors(start,end,Math.min(u,1));if(u<1)requestAnimationFrame(seek);else{scene.remove(m);if(locked&&locked.hp>0){damage(locked,3.5);playerHP=Math.min(100,playerHP+1.3);ui()}}}seek()}}}
+ enemies.forEach(e=>{if(e.hp<=0)return;e.group.lookAt(player.position.x,e.group.position.y,player.position.z);let dx=player.position.x-e.group.position.x,dz=player.position.z-e.group.position.z,dist=Math.hypot(dx,dz);if(dist>2.2){e.group.position.x+=dx/dist*e.stats.speed*dt;e.group.position.z+=dz/dist*e.stats.speed*dt}e.body.rotation.y+=dt*(e.type===2?1.4:.5);if(dist<1.8&&Math.random()<dt*.45){playerHP=Math.max(0,playerHP-e.stats.damage*.12);ui();if(playerHP<=0)end(false)}if(e.hit>0){e.hit-=dt;e.body.material.emissiveIntensity=1.8}else e.body.material.emissiveIntensity=.5});
+ if(storm>0){storm-=dt;let radius=7;for(let i=0;i<enemies.length;i++){let e=enemies[i];if(e.hp>0&&e.group.position.distanceTo(player.position)<radius)damage(e,dt*19)}}
+ if(stormCooldown>0)stormCooldown-=dt;if(teleportCooldown>0)teleportCooldown-=dt;
+ if(kills>=15)end(true);
+ }
+ // cinematic dark vortex ring effect
+ if(storm>0){let a=t*3;camera.position.lerp(new THREE.Vector3(player.position.x+Math.sin(a)*.8,9,player.position.z+12),.02)}
+ camera.position.lerp(new THREE.Vector3(player.position.x,9,player.position.z+12),.045);camera.lookAt(player.position.x,.5,player.position.z-1.4);
+ renderer.render(scene,camera);
+}
+ui();animate();addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+})();
+</script></body></html>
